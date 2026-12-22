@@ -33,6 +33,7 @@ def auth(h):
  return dict(u)
 class Signup(BaseModel): email:str;password:str;name:str="User";address:str="";diet:str="veg";allergens:List[str]=[];city:str="Hyderabad";budget:int=500;lat:Optional[float]=None;lng:Optional[float]=None
 class Login(BaseModel): email:str;password:str
+class ProfileUpdate(BaseModel): name:Optional[str]=None;address:Optional[str]=None;diet:Optional[str]=None;allergens:Optional[List[str]]=None;city:Optional[str]=None;budget:Optional[int]=None;lat:Optional[float]=None;lng:Optional[float]=None
 class EvalProfile(BaseModel): diet:str="veg";allergens:List[str]=[];city:str="Hyderabad";budget:Optional[int]=500;lat:Optional[float]=None;lng:Optional[float]=None;address:str="Eval Address"
 def create_user(email,pw,name,address,diet,alls,city,budget,lat,lng):
  c=db();cur=c.execute("INSERT INTO users(email,password,name,address,diet,allergens,city,budget,lat,lng) VALUES(?,?,?,?,?,?,?,?,?,?)",(email,hashlib.sha256(pw.encode()).hexdigest(),name,address,diet,json.dumps([norm(x) for x in alls]),city,budget,lat,lng));c.commit();uid=cur.lastrowid;c.close();return uid
@@ -51,6 +52,13 @@ def eval_token(b:EvalProfile):
  uid=create_user(f"eval{secrets.token_hex(6)}@test.local","x","Eval User",b.address,b.diet,b.allergens,b.city,b.budget or 500,b.lat,b.lng);return {"token":token(uid),"user_id":uid}
 @app.get("/api/me")
 def me(authorization:Optional[str]=Header(None)):
+ u=auth(authorization);u.pop("password",None);return u
+@app.put("/api/me")
+def update_me(b:ProfileUpdate,authorization:Optional[str]=Header(None)):
+ u=auth(authorization);data=b.model_dump(exclude_none=True)
+ if "allergens" in data: data["allergens"]=json.dumps([norm(x) for x in data["allergens"]])
+ if data:
+  c=db();c.execute("UPDATE users SET "+", ".join(f"{k}=?" for k in data)+" WHERE id=?",(*data.values(),u["id"]));c.commit();c.close()
  u=auth(authorization);u.pop("password",None);return u
 @app.get("/health")
 def health(): return {"ok":True,"restaurants":len(REST),"dishes":len(DISH),"dataset":"twiggy_genie_v1"}
