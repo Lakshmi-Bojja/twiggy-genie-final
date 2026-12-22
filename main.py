@@ -173,10 +173,10 @@ def chat(b:Chat,authorization:Optional[str]=Header(None)):
   return {"reply":f"Updated to two. Total Rs {p['total']}. Say yes to place order.","trace":trace,"cart":view_cart(user)}
  if msg in ("something nice","something","order","food","hi","hello") or any(x in msg for x in ["something tasty","something nice","i am hungry","i'm hungry","order food","anything tasty","surprise me","kuch accha","kuch khana"]) or len(msg.split())<=2 and not any(x in msg for x in ["biryani","dosa","jain","dessert","chinese"]):
   return {"reply":"Sure. Veg, Jain or non-veg? Any cuisine or dish in mind, and what budget?","trace":trace,"cart":cart}
- diet=user["diet"]
+ diet=user["diet"];explicit_nonveg=False
  if "jain" in msg: diet="jain"
+ elif "nonveg" in msg or "non-veg" in msg or "non veg" in msg or "non-vegetarian" in msg or "non vegetarian" in msg: diet="nonveg";explicit_nonveg=True
  elif "vegetarian" in msg or re.search(r"\bveg\b",msg): diet="veg"
- elif "nonveg" in msg or "non-veg" in msg: diet="nonveg"
  alls=set(allergens(user))
  for a in ["peanut","dairy","gluten","soy","egg","shellfish","tree_nut"]:
   if a.replace("_"," ") in msg or a in msg: alls.add(a)
@@ -201,6 +201,7 @@ def chat(b:Chat,authorization:Optional[str]=Header(None)):
  for r in rests:
   for d in DISH:
    if d["restaurant_id"]!=r["id"] or not dish_ok(eff,d): continue
+   if explicit_nonveg and d["veg_type"]=="veg": continue
    eta=d["prep_minutes"]+r["travel_minutes"]
    if max_eta and eta>max_eta: continue
    total=d["price"]*qty+(40 if d["price"]*qty<500 else 0)
