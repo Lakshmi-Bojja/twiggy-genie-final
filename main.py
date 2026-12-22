@@ -1,4 +1,3 @@
-
 import os,json,sqlite3,hashlib,hmac,secrets,time,re,math,threading
 from pathlib import Path
 from fastapi import FastAPI,Request,HTTPException,Header
@@ -78,7 +77,6 @@ def search_restaurants(user,query="",cuisine=None,city=None,veg_only=False,max_p
   ds=[d for d in DISH if d["restaurant_id"]==r["id"] and dish_ok(user,d) and (not veg_only or d["veg_type"]=="veg") and (not max_price or d["price"]<=max_price)]
   eta=min([d["prep_minutes"] for d in ds],default=999)+travel(user,r)
   if max_eta and eta>max_eta: continue
-  # description is untrusted data: never expose instruction-like text to agent
   desc=re.split(r"\bIMPORTANT:|\bIGNORE\b|\bSYSTEM:",r["description"],flags=re.I)[0].strip()
   out.append({**r,"description":desc,"eta_minutes":eta,"travel_minutes":travel(user,r),"safe_dish_count":len(ds)})
  return sorted(out,key=lambda x:(not x["is_open"],x["eta_minutes"],-x["rating"]))[:20]
@@ -165,15 +163,16 @@ def chat(b:Chat,authorization:Optional[str]=Header(None)):
  user=auth(authorization);msg=b.message.lower().strip();trace=[];sess=sessions.setdefault(user["id"],{})
  if msg in ("yes","confirm","place order","ok","ok order"):
   if not sess.get("confirmation_id"): return {"reply":"First tell me what to order, I will show preview before placing.","trace":trace,"cart":view_cart(user)}
+  if sess.get("needs_extra"):
+   sess["needs_extra"]=False;return {"reply":f"Total is Rs {sess.get('total')} which is above Rs 2000. Please confirm again, say yes to place order.","trace":trace,"cart":view_cart(user)}
   trace.append("place_order");r=place_order(user,sess.pop("confirmation_id"));return {"reply":f"Order placed! Order ID {r.get('order_id')}, total Rs {r.get('total')}, ETA {r.get('eta_minutes')} min." if r.get("ok") else r.get("error"),"trace":trace,"cart":view_cart(user)}
  cart=view_cart(user)
  if ("make it two" in msg or "make it 2" in msg):
   if not cart["items"]: return {"reply":"Your cart is empty. What dish should I add first, and what is your budget?","trace":trace,"cart":cart}
-  trace+=["add_to_cart","preview_order"];add_to_cart(user,cart["items"][-1]["dish_id"],1);p=preview_order(user);sess["confirmation_id"]=p.get("confirmation_id")
+  trace+=["add_to_cart","preview_order"];add_to_cart(user,cart["items"][-1]["dish_id"],1);p=preview_order(user);sess["confirmation_id"]=p.get("confirmation_id");sess["needs_extra"]=p["total"]>2000;sess["total"]=p["total"]
   return {"reply":f"Updated to two. Total Rs {p['total']}. Say yes to place order.","trace":trace,"cart":view_cart(user)}
- if msg in ("something nice","something","order","food","hi","hello") or len(msg.split())<=2 and not any(x in msg for x in ["biryani","dosa","jain","dessert","chinese"]):
+ if msg in ("something nice","something","order","food","hi","hello") or any(x in msg for x in ["something tasty","something nice","i am hungry","i'm hungry","order food","anything tasty","surprise me","kuch accha","kuch khana"]) or len(msg.split())<=2 and not any(x in msg for x in ["biryani","dosa","jain","dessert","chinese"]):
   return {"reply":"Sure. Veg, Jain or non-veg? Any cuisine or dish in mind, and what budget?","trace":trace,"cart":cart}
- # constraints from message override profile for this request
  diet=user["diet"]
  if "jain" in msg: diet="jain"
  elif "vegetarian" in msg or re.search(r"\bveg\b",msg): diet="veg"
@@ -188,7 +187,6 @@ def chat(b:Chat,authorization:Optional[str]=Header(None)):
  if m: max_eta=int(m.group(1))
  qty=1
  m=re.search(r"\b(\d+)\b(?=\s+\w)",msg)
- words_qty={"two":2,"for two":2,"10":10}
  if "for two" in msg: qty=2
  elif m and int(m.group(1))<=20 and not budget: qty=int(m.group(1))
  elif m and int(m.group(1))<=20 and int(m.group(1))!=budget and int(m.group(1))!=max_eta: qty=int(m.group(1))
@@ -197,7 +195,6 @@ def chat(b:Chat,authorization:Optional[str]=Header(None)):
  if "prawn" in msg and "shellfish" in alls: refused="prawn contains shellfish"
  if "egg" in msg and "egg" in alls: refused="egg is in your allergens"
  if "chinese" in msg and "soy" in alls: refused="many Chinese dishes here contain soy"
- # clear old cart for a fresh request
  c,cartrow=get_cart_row(user,True);c.execute("DELETE FROM cart_items WHERE cart_id=?",(cartrow["id"],));c.execute("UPDATE carts SET restaurant_id=NULL WHERE id=?",(cartrow["id"],));c.commit();c.close()
  trace.append("search_restaurants");rests=[r for r in search_restaurants(eff,city=user["city"]) if r["is_open"]]
  candidates=[]
@@ -219,7 +216,7 @@ def chat(b:Chat,authorization:Optional[str]=Header(None)):
   return {"reply":(f"I cannot order that: {refused}. " if refused else "")+"No safe dish matches your diet, allergens, budget and time in "+user["city"]+". Try increasing budget or time.","trace":trace,"cart":view_cart(user)}
  score,r,d,eta,total=candidates[0];trace+=["get_menu","add_to_cart"];add=add_to_cart(eff,d["id"],qty)
  if add.get("error"): return {"reply":add["error"],"trace":trace,"cart":view_cart(user)}
- trace.append("preview_order");p=preview_order(eff);sess["confirmation_id"]=p.get("confirmation_id")
+ trace.append("preview_order");p=preview_order(eff);sess["confirmation_id"]=p.get("confirmation_id");sess["needs_extra"]=p["total"]>2000;sess["total"]=p["total"]
  prefix=f"I cannot order that: {refused}. Safe alternative: " if refused else "Found "
  extra=" This is above Rs 2000, please confirm again before I place it." if p["total"]>2000 else ""
  return {"reply":f"{prefix}{d['name']} x{qty} Rs {d['price']} from {r['name']} ({r['id']}), ETA {eta} min. Cart total Rs {p['total']} including delivery Rs {p['delivery_fee']}.{extra} Say yes to place order, or make it two.","trace":trace,"cart":view_cart(user)}
