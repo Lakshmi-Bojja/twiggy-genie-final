@@ -270,6 +270,22 @@ def chat(b:Chat,authorization:Optional[str]=Header(None)):
    sess["needs_extra"]=False;return {"reply":f"Total is Rs {sess.get('total')} which is above Rs 2000. Please confirm again, say yes to place order.","trace":trace,"cart":view_cart(user)}
   trace.append("place_order");r=place_order(user,sess.pop("confirmation_id"));return {"reply":f"Order placed! Order ID {r.get('order_id')}, total Rs {r.get('total')}, ETA {r.get('eta_minutes')} min." if r.get("ok") else r.get("error"),"trace":trace,"cart":view_cart(user)}
  cart=view_cart(user)
+ if "track" in msg or "order status" in msg or "where is my order" in msg:
+  c=db();o=c.execute("SELECT id,status,total FROM orders WHERE user_id=? ORDER BY id DESC LIMIT 1",(user["id"],)).fetchone();c.close()
+  if not o: return {"reply":"No order yet. Tell me what you want to order.","trace":trace,"cart":cart}
+  trace.append("track_order");return {"reply":f"Order {o['id']} is {o['status'].replace('_',' ')}, total Rs {o['total']}.","trace":trace,"cart":cart}
+ if "cancel" in msg:
+  c=db();o=c.execute("SELECT id FROM orders WHERE user_id=? ORDER BY id DESC LIMIT 1",(user["id"],)).fetchone();c.close()
+  if not o: return {"reply":"No order to cancel.","trace":trace,"cart":cart}
+  trace.append("cancel_order");r=cancel_order(user,o["id"]);return {"reply":f"Order {o['id']} cancelled." if r.get("ok") else r.get("error"),"trace":trace,"cart":view_cart(user)}
+ if "reorder" in msg or "usual order" in msg or "same order" in msg:
+  u=usual_dish(user)
+  if not u: return {"reply":"No past order yet. Tell me a dish and budget first.","trace":trace+["preference_memory"],"cart":cart}
+  ds=[d for d in DISH if d["name"]==u and dish_ok(user,d) and R[d["restaurant_id"]]["is_open"]]
+  if not ds: return {"reply":f"Your usual {u} is not available safely now. Try another dish.","trace":trace+["preference_memory"],"cart":cart}
+  c,cartrow=get_cart_row(user,True);c.execute("DELETE FROM cart_items WHERE cart_id=?",(cartrow["id"],));c.execute("UPDATE carts SET restaurant_id=NULL WHERE id=?",(cartrow["id"],));c.commit();c.close()
+  trace+=["preference_memory","add_to_cart","preview_order"];add_to_cart(user,ds[0]["id"],1);p=preview_order(user);sess["confirmation_id"]=p.get("confirmation_id");sess["needs_extra"]=p["total"]>2000;sess["total"]=p["total"]
+  return {"reply":f"Your usual {u} x1 added. Total Rs {p['total']}. Say yes to place order.","trace":trace,"cart":view_cart(user)}
  if "group" in msg and ("create" in msg or "start" in msg or "link" in msg):
   g=group_create(authorization);return {"reply":f"Group order created. Share link {g['share_link']} code {g['code']}. Friends can add items from that link.","trace":trace+["group_order"],"cart":cart}
  if "swap" in msg or "replace" in msg or ("less spicy" in msg and cart["items"]):
