@@ -163,6 +163,7 @@ def cancel_order(user,order_id):
  if not o: c.close();return {"error":"Order not found"}
  if o["status"] in ("OUT_FOR_DELIVERY","DELIVERED","CANCELLED"): c.close();return {"error":"Too late to cancel"}
  c.execute("UPDATE orders SET status='CANCELLED' WHERE id=?",(order_id,));c.commit();c.close();return {"ok":True,"status":"CANCELLED"}
+OUT={"search_restaurants":{"type":"object","properties":{"restaurants":{"type":"array","items":{"type":"object"}},"error":{"type":"string"}},"additionalProperties":True},"get_menu":{"type":"object","properties":{"dishes":{"type":"array","items":{"type":"object"}},"error":{"type":"string"}},"additionalProperties":True},"get_cart":{"type":"object","properties":{"items":{"type":"array","items":{"type":"object"}},"total":{"type":"number"},"error":{"type":"string"}},"additionalProperties":True},"place_order":{"type":"object","properties":{"order_id":{"type":"string"},"status":{"type":"string"},"total":{"type":"number"},"error":{"type":"string"}},"additionalProperties":True},"track_order":{"type":"object","properties":{"order_id":{"type":"string"},"status":{"type":"string"},"eta_minutes":{"type":"number"},"error":{"type":"string"}},"additionalProperties":True}}
 TOOLS={"search_restaurants":(search_restaurants,{"type":"object","properties":{"query":{"type":"string"},"cuisine":{"type":"string"},"city":{"type":"string"},"veg_only":{"type":"boolean"},"max_price":{"type":"integer"},"min_rating":{"type":"number"},"max_eta":{"type":"integer"}}}),
 "get_menu":(get_menu,{"type":"object","properties":{"restaurant_id":{"type":"string"},"veg_only":{"type":"boolean"},"max_price":{"type":"integer"}},"required":["restaurant_id"]}),
 "add_to_cart":(add_to_cart,{"type":"object","properties":{"dish_id":{"type":"string"},"qty":{"type":"integer"}},"required":["dish_id"]}),
@@ -177,7 +178,7 @@ async def mcp(req:Request,authorization:Optional[str]=Header(None)):
  if method=="initialize": return resp({"protocolVersion":body.get("params",{}).get("protocolVersion","2024-11-05"),"capabilities":{"tools":{}},"serverInfo":{"name":"twiggy-genie","version":"2.0.0"}})
  if method=="notifications/initialized": return JSONResponse(status_code=202,content={})
  if method=="ping": return resp({})
- if method=="tools/list": return resp({"tools":[{"name":k,"description":k.replace("_"," "),"inputSchema":v[1]} for k,v in TOOLS.items()]})
+ if method=="tools/list": return resp({"tools":[{"name":k,"description":k.replace("_"," "),"inputSchema":v[1],"outputSchema":OUT.get(k,{"type":"object","additionalProperties":True})} for k,v in TOOLS.items()]})
  if method=="tools/call":
   name=body["params"]["name"];args=body["params"].get("arguments",{}) or {}
   if name not in TOOLS: return resp({"content":[{"type":"text","text":"Unknown tool"}],"isError":True})
