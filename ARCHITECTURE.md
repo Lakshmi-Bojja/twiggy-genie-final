@@ -19,4 +19,4 @@ Agent asks when request is ambiguous (only "order something") or total >2000. Ac
 - G1 Streaming replies (SSE `/api/chat/stream`) with visible tool trace
 - G2 Preference memory from past orders (`/api/me/preferences`, "your usual...")
 - G3 Live order tracking push into chat (SSE `/api/orders/{id}/stream`)
-- Bonus: voice input, Hinglish words, group orders, time/weather suggestions
+- Bonus: voice input, voice reply with Sound On/Off, Hinglish words, group orders, time/weather suggestions

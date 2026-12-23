@@ -48,8 +48,8 @@ Test with MCP Inspector pointing to deployed `/mcp` URL above. Opening `/mcp` in
 40/40 passed
 Task success rate: 100.0%
 Constraint violations: 0
-Average tool calls per task: 3.25
-Average latency: 36.2 ms
+Average tool calls per task: 3.27
+Average latency: 38.2 ms
 Cost per task: Rs 0 (rule-based agent, no paid LLM API calls)
 ```
 
@@ -63,4 +63,4 @@ Use signup on API or eval token above. Genie auto-creates demo veg/peanut-allerg
 - G1 Streaming replies (SSE `/api/chat/stream`) with visible tool trace
 - G2 Preference memory from past orders (`/api/me/preferences`, "your usual...")
 - G3 Live order tracking push into chat (SSE `/api/orders/{id}/stream`)
-- Bonus: voice input, Hinglish words, group orders, time/weather suggestions
+- Bonus: voice input, voice reply with Sound On/Off, Hinglish words, group orders, time/weather suggestions
