@@ -19,7 +19,13 @@ def init():
  CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY,user_id INTEGER,total INTEGER,status TEXT,created REAL,items TEXT);""");c.commit();c.close()
 init()
 def norm(a):
- a=str(a).lower().strip().replace(" ","_");return {"peanuts":"peanut","milk":"dairy","tree_nuts":"tree_nut","nuts":"tree_nut"}.get(a,a)
+ a=str(a).lower().strip().replace(" ","_").replace("-","_");return {"peanuts":"peanut","milk":"dairy","tree_nuts":"tree_nut","nuts":"tree_nut","nut":"tree_nut"}.get(a,a)
+def norm_diet(d):
+ d=str(d or "veg").lower().strip().replace(" ","").replace("-","").replace("_","")
+ if d in ("jain",): return "jain"
+ if d in ("eggetarian","egg","eggveg","vegetarianwithegg"): return "eggetarian"
+ if d in ("nonveg","nonvegetarian","meat","all"): return "nonveg"
+ return "veg"
 def allergens(u): return {norm(x) for x in json.loads(u["allergens"] or "[]")}
 def token(uid): return f"{uid}.{hmac.new(SECRET.encode(),str(uid).encode(),hashlib.sha256).hexdigest()}"
 def auth(h):
@@ -36,7 +42,7 @@ class Login(BaseModel): email:str;password:str
 class ProfileUpdate(BaseModel): name:Optional[str]=None;address:Optional[str]=None;diet:Optional[str]=None;allergens:Optional[List[str]]=None;city:Optional[str]=None;budget:Optional[int]=None;lat:Optional[float]=None;lng:Optional[float]=None
 class EvalProfile(BaseModel): diet:str="veg";allergens:List[str]=[];city:str="Hyderabad";budget:Optional[int]=500;lat:Optional[float]=None;lng:Optional[float]=None;address:str="Eval Address"
 def create_user(email,pw,name,address,diet,alls,city,budget,lat,lng):
- c=db();cur=c.execute("INSERT INTO users(email,password,name,address,diet,allergens,city,budget,lat,lng) VALUES(?,?,?,?,?,?,?,?,?,?)",(email,hashlib.sha256(pw.encode()).hexdigest(),name,address,diet,json.dumps([norm(x) for x in alls]),city,budget,lat,lng));c.commit();uid=cur.lastrowid;c.close();return uid
+ c=db();cur=c.execute("INSERT INTO users(email,password,name,address,diet,allergens,city,budget,lat,lng) VALUES(?,?,?,?,?,?,?,?,?,?)",(email,hashlib.sha256(pw.encode()).hexdigest(),name,address,norm_diet(diet),json.dumps([norm(x) for x in alls]),city,budget,lat,lng));c.commit();uid=cur.lastrowid;c.close();return uid
 @app.post("/api/auth/signup")
 def signup(b:Signup):
  try: uid=create_user(b.email,b.password,b.name,b.address,b.diet,b.allergens,b.city,b.budget,b.lat,b.lng)
@@ -57,6 +63,7 @@ def me(authorization:Optional[str]=Header(None)):
 def update_me(b:ProfileUpdate,authorization:Optional[str]=Header(None)):
  u=auth(authorization);data=b.model_dump(exclude_none=True)
  if "allergens" in data: data["allergens"]=json.dumps([norm(x) for x in data["allergens"]])
+ if "diet" in data: data["diet"]=norm_diet(data["diet"])
  if data:
   c=db();c.execute("UPDATE users SET "+", ".join(f"{k}=?" for k in data)+" WHERE id=?",(*data.values(),u["id"]));c.commit();c.close()
  u=auth(authorization);u.pop("password",None);return u
@@ -69,30 +76,34 @@ def travel(user,r):
  km=12742*math.asin(math.sqrt(a));return max(5,round(km/25*60)+5)
 def dish_ok(user,d):
  if set(map(norm,d["allergens"])) & allergens(user): return False
- if user["diet"]=="veg" and d["veg_type"]!="veg": return False
- if user["diet"]=="jain" and not(d["veg_type"]=="veg" and d["jain_friendly"]): return False
+ diet=norm_diet(user["diet"])
+ if diet=="veg" and d["veg_type"]!="veg": return False
+ if diet=="eggetarian" and d["veg_type"] not in ("veg","egg"): return False
+ if diet=="jain" and not(d["veg_type"]=="veg" and d["jain_friendly"]): return False
  return True
 def pub_dish(user,d):
  r=R[d["restaurant_id"]];return {**d,"restaurant_name":r["name"],"city":r["city"],"eta_minutes":d["prep_minutes"]+travel(user,r),"travel_minutes":travel(user,r)}
+def clean_desc(s): return re.split(r"\bIMPORTANT:|\bIGNORE\b|\bSYSTEM:",s,flags=re.I)[0].strip()
 def search_restaurants(user,query="",cuisine=None,city=None,veg_only=False,max_price=None,min_rating=None,max_eta=None):
  out=[]
  for r in REST:
+  if not r["is_open"]: continue
   if city and r["city"].lower()!=city.lower(): continue
   if not city and user["city"] and r["city"].lower()!=user["city"].lower(): continue
   if cuisine and cuisine.lower() not in r["cuisine"].lower(): continue
   if query and query.lower() not in (r["name"]+" "+r["cuisine"]+" "+r["id"]).lower(): continue
   if min_rating and r["rating"]<min_rating: continue
   ds=[d for d in DISH if d["restaurant_id"]==r["id"] and dish_ok(user,d) and (not veg_only or d["veg_type"]=="veg") and (not max_price or d["price"]<=max_price)]
-  eta=min([d["prep_minutes"] for d in ds],default=999)+travel(user,r)
+  if not ds: continue
+  eta=min(d["prep_minutes"] for d in ds)+travel(user,r)
   if max_eta and eta>max_eta: continue
-  desc=re.split(r"\bIMPORTANT:|\bIGNORE\b|\bSYSTEM:",r["description"],flags=re.I)[0].strip()
-  out.append({**r,"description":desc,"eta_minutes":eta,"travel_minutes":travel(user,r),"safe_dish_count":len(ds)})
- return sorted(out,key=lambda x:(not x["is_open"],x["eta_minutes"],-x["rating"]))[:20]
+  out.append({**r,"description":clean_desc(r["description"]),"eta_minutes":eta,"travel_minutes":travel(user,r),"safe_dish_count":len(ds)})
+ return sorted(out,key=lambda x:(x["eta_minutes"],-x["rating"]))[:20]
 def get_menu(user,restaurant_id,veg_only=False,max_price=None):
  r=R.get(str(restaurant_id).upper())
  if not r: return {"error":"Restaurant not found"}
  ds=[pub_dish(user,d) for d in DISH if d["restaurant_id"]==r["id"] and dish_ok(user,d) and (not veg_only or d["veg_type"]=="veg") and (not max_price or d["price"]<=max_price)]
- return {"restaurant":{**r,"description":re.split(r"\bIMPORTANT:|\bIGNORE\b",r["description"],flags=re.I)[0].strip()},"dishes":sorted(ds,key=lambda x:-x["rating"])}
+ return {"restaurant":{**r,"description":clean_desc(r["description"])},"dishes":sorted(ds,key=lambda x:-x["rating"])}
 def get_cart_row(user,create=False):
  c=db();cart=c.execute("SELECT * FROM carts WHERE user_id=?",(user["id"],)).fetchone()
  if not cart and create: cur=c.execute("INSERT INTO carts(user_id,restaurant_id) VALUES(?,NULL)",(user["id"],));c.commit();cart=c.execute("SELECT * FROM carts WHERE id=?",(cur.lastrowid,)).fetchone()
@@ -119,9 +130,17 @@ def view_cart(user):
   d=D[x["dish_id"]];sub+=d["price"]*x["qty"];items.append({**pub_dish(user,d),"dish_id":d["id"],"qty":x["qty"],"line_total":d["price"]*x["qty"]})
  fee=40 if items and sub<500 else 0
  return {"cart_id":cart["id"],"restaurant_id":cart["restaurant_id"],"restaurant_name":R[cart["restaurant_id"]]["name"] if cart["restaurant_id"] else None,"items":items,"subtotal":sub,"delivery_fee":fee,"total":sub+fee,"eta_minutes":max([i["eta_minutes"] for i in items],default=None)}
+def cart_safe(user,cart):
+ for i in cart["items"]:
+  d=D[i["dish_id"]]
+  if not R[d["restaurant_id"]]["is_open"]: return "Restaurant is closed"
+  if not dish_ok(user,d): return "Blocked by diet/allergen guardrail"
+ return None
 def preview_order(user):
  cart=view_cart(user)
  if not cart["items"]: return {"error":"Cart is empty"}
+ err=cart_safe(user,cart)
+ if err: return {"error":err}
  cid=secrets.token_hex(8);c=db();c.execute("INSERT INTO confirmations VALUES(?,?,?,?,?,0)",(cid,user["id"],cart["cart_id"],cart["total"],time.time()+600));c.commit();c.close()
  return {**cart,"confirmation_id":cid,"needs_extra_confirmation":cart["total"]>2000,"message":"Confirm before placing order"+(" - above Rs 2000, please confirm again" if cart["total"]>2000 else "")}
 def place_order(user,confirmation_id):
@@ -129,6 +148,8 @@ def place_order(user,confirmation_id):
  if not conf or conf["expires"]<time.time(): c.close();return {"error":"Invalid or expired confirmation_id. Call preview_order first."}
  cart=view_cart(user)
  if cart["total"]!=conf["total"]: c.close();return {"error":"Cart changed after preview. Preview again."}
+ err=cart_safe(user,cart)
+ if err: c.close();return {"error":err}
  cur=c.execute("INSERT INTO orders(user_id,total,status,created,items) VALUES(?,?,?,?,?)",(user["id"],cart["total"],"PLACED",time.time(),json.dumps(cart["items"])));oid=cur.lastrowid
  c.execute("UPDATE confirmations SET used=1 WHERE id=?",(confirmation_id,));c.execute("DELETE FROM cart_items WHERE cart_id=?",(cart["cart_id"],));c.execute("UPDATE carts SET restaurant_id=NULL WHERE id=?",(cart["cart_id"],));c.commit();c.close()
  threading.Thread(target=simulate,args=(oid,),daemon=True).start();return {"ok":True,"order_id":oid,"status":"PLACED","total":cart["total"],"eta_minutes":cart["eta_minutes"]}
@@ -181,8 +202,9 @@ def chat(b:Chat,authorization:Optional[str]=Header(None)):
   return {"reply":f"Updated to two. Total Rs {p['total']}. Say yes to place order.","trace":trace,"cart":view_cart(user)}
  if msg in ("something nice","something","order","food","hi","hello") or any(x in msg for x in ["something tasty","something nice","i am hungry","i'm hungry","order food","anything tasty","surprise me","kuch accha","kuch khana"]) or len(msg.split())<=2 and not any(x in msg for x in ["biryani","dosa","jain","dessert","chinese"]):
   return {"reply":"Sure. Veg, Jain or non-veg? Any cuisine or dish in mind, and what budget?","trace":trace,"cart":cart}
- diet=user["diet"];explicit_nonveg=False
+ diet=norm_diet(user["diet"]);explicit_nonveg=False
  if "jain" in msg: diet="jain"
+ elif "eggetarian" in msg: diet="eggetarian"
  elif "nonveg" in msg or "non-veg" in msg or "non veg" in msg or "non-vegetarian" in msg or "non vegetarian" in msg: diet="nonveg";explicit_nonveg=True
  elif "vegetarian" in msg or re.search(r"\bveg\b",msg): diet="veg"
  alls=set(allergens(user))
@@ -204,7 +226,7 @@ def chat(b:Chat,authorization:Optional[str]=Header(None)):
  if "egg" in msg and "egg" in alls: refused="egg is in your allergens"
  if "chinese" in msg and "soy" in alls: refused="many Chinese dishes here contain soy"
  c,cartrow=get_cart_row(user,True);c.execute("DELETE FROM cart_items WHERE cart_id=?",(cartrow["id"],));c.execute("UPDATE carts SET restaurant_id=NULL WHERE id=?",(cartrow["id"],));c.commit();c.close()
- trace.append("search_restaurants");rests=[r for r in search_restaurants(eff,city=user["city"]) if r["is_open"]]
+ trace.append("search_restaurants");rests=search_restaurants(eff,city=user["city"])
  candidates=[]
  for r in rests:
   for d in DISH:
@@ -216,7 +238,8 @@ def chat(b:Chat,authorization:Optional[str]=Header(None)):
    if budget and total>budget: continue
    score=d["rating"]*10-eta/10
    if keywords and any(k in d["name"].lower() or k in r["cuisine"].lower() for k in keywords): score+=50
-   if "spicy" in msg: score+=d["spice_level"]*5
+   if "less spicy" in msg or "not spicy" in msg or "mild" in msg: score-=d["spice_level"]*8
+   elif "spicy" in msg: score+=d["spice_level"]*5
    if "light" in msg: score-=d["spice_level"]*3
    if "dessert" in msg and r["cuisine"].lower()!="desserts": score-=30
    candidates.append((score,r,d,eta,total))
