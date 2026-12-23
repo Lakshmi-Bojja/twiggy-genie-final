@@ -139,8 +139,6 @@ def cart_safe(user,cart):
  return None
 def preview_order(user):
  cart=view_cart(user)
- if "group" in msg and ("create" in msg or "start" in msg or "link" in msg):
-  g=group_create(authorization);return {"reply":f"Group order created. Share link {g['share_link']} code {g['code']}. Friends can add items from that link.","trace":trace+["group_order"],"cart":cart}
  if not cart["items"]: return {"error":"Cart is empty"}
  err=cart_safe(user,cart)
  if err: return {"error":err}
@@ -172,10 +170,10 @@ OUT={
 "search_restaurants":{"type":"object","properties":{"restaurants":{"type":"array","items":{"type":"object"}},"error":{"type":"string"}},"additionalProperties":True},
 "get_menu":{"type":"object","properties":{"restaurant":{"type":"object"},"dishes":{"type":"array","items":{"type":"object"}},"error":{"type":"string"}},"additionalProperties":True},
 "add_to_cart":{"type":"object","properties":{"ok":{"type":"boolean"},"added":{"type":"object"},"qty":{"type":"integer"},"cart":{"type":"object"},"error":{"type":"string"}},"additionalProperties":True},
-"view_cart":{"type":"object","properties":{"cart_id":{"type":"integer"},"restaurant_id":{"type":["string","null"]},"items":{"type":"array","items":{"type":"object"}},"subtotal":{"type":"number"},"delivery_fee":{"type":"number"},"total":{"type":"number"},"error":{"type":"string"}},"additionalProperties":True},
+"view_cart":{"type":"object","properties":{"items":{"type":"array","items":{"type":"object"}},"total":{"type":"number"},"error":{"type":"string"}},"additionalProperties":True},
 "preview_order":{"type":"object","properties":{"confirmation_id":{"type":"string"},"items":{"type":"array","items":{"type":"object"}},"total":{"type":"number"},"needs_extra_confirmation":{"type":"boolean"},"error":{"type":"string"}},"additionalProperties":True},
-"place_order":{"type":"object","properties":{"ok":{"type":"boolean"},"order_id":{"type":"integer"},"status":{"type":"string"},"total":{"type":"number"},"eta_minutes":{"type":["number","null"]},"error":{"type":"string"}},"additionalProperties":True},
-"track_order":{"type":"object","properties":{"id":{"type":"integer"},"order_id":{"type":"integer"},"status":{"type":"string"},"total":{"type":"number"},"eta_minutes":{"type":"number"},"error":{"type":"string"}},"additionalProperties":True},
+"place_order":{"type":"object","properties":{"ok":{"type":"boolean"},"order_id":{"type":"integer"},"status":{"type":"string"},"total":{"type":"number"},"error":{"type":"string"}},"additionalProperties":True},
+"track_order":{"type":"object","properties":{"order_id":{"type":"integer"},"status":{"type":"string"},"total":{"type":"number"},"eta_minutes":{"type":"number"},"error":{"type":"string"}},"additionalProperties":True},
 "cancel_order":{"type":"object","properties":{"ok":{"type":"boolean"},"status":{"type":"string"},"error":{"type":"string"}},"additionalProperties":True}}
 TOOLS={"search_restaurants":(search_restaurants,{"type":"object","properties":{"query":{"type":"string"},"cuisine":{"type":"string"},"city":{"type":"string"},"veg_only":{"type":"boolean"},"max_price":{"type":"integer"},"min_rating":{"type":"number"},"max_eta":{"type":"integer"}}}),
 "get_menu":(get_menu,{"type":"object","properties":{"restaurant_id":{"type":"string"},"veg_only":{"type":"boolean"},"max_price":{"type":"integer"}},"required":["restaurant_id"]}),
@@ -204,7 +202,7 @@ class GroupAdd(BaseModel): dish_id:str;qty:int=1
 @app.post("/api/group/create")
 def group_create(authorization:Optional[str]=Header(None)):
  user=auth(authorization);code=secrets.token_hex(4).upper();c=db();c.execute("INSERT INTO group_orders VALUES(?,?,NULL,?)",(code,user["id"],time.time()));c.commit();c.close()
- return {"code":code,"share_link":f"/group/{code}","message":"Share this link, friends can add items"}
+ return {"code":code,"share_link":f"/group/{code}"}
 @app.get("/api/group/{code}")
 def group_view(code:str,authorization:Optional[str]=Header(None)):
  user=auth(authorization);c=db();g=c.execute("SELECT * FROM group_orders WHERE code=?",(code.upper(),)).fetchone()
@@ -222,11 +220,10 @@ def group_add(code:str,b:GroupAdd,authorization:Optional[str]=Header(None)):
  c=db();g=c.execute("SELECT * FROM group_orders WHERE code=?",(code.upper(),)).fetchone()
  if not g: c.close();raise HTTPException(404,"Group not found")
  if g["restaurant_id"] and g["restaurant_id"]!=d["restaurant_id"]: c.close();return {"error":"Group cart is from another restaurant"}
- c.execute("UPDATE group_orders SET restaurant_id=? WHERE code=?",(d["restaurant_id"],code.upper()))
- c.execute("INSERT INTO group_items(code,user_id,dish_id,qty) VALUES(?,?,?,?)",(code.upper(),user["id"],d["id"],max(1,min(b.qty,20))));c.commit();c.close()
+ c.execute("UPDATE group_orders SET restaurant_id=? WHERE code=?",(d["restaurant_id"],code.upper()));c.execute("INSERT INTO group_items(code,user_id,dish_id,qty) VALUES(?,?,?,?)",(code.upper(),user["id"],d["id"],max(1,min(b.qty,20))));c.commit();c.close()
  return {"ok":True,"added":d["name"],"group":group_view(code,authorization)}
 @app.get("/group/{code}",response_class=HTMLResponse)
-def group_page(code:str): return f"<h2>Twiggy Group Order {code.upper()}</h2><p>Open Twiggy Genie, login, and add items to group code <b>{code.upper()}</b>.</p><a href='/'>Open Twiggy Genie</a>"
+def group_page(code:str): return f"<h2>Twiggy Group Order {code.upper()}</h2><p>Add items with group code <b>{code.upper()}</b>.</p><a href='/'>Open Twiggy Genie</a>"
 
 sessions={}
 class Chat(BaseModel): message:str
@@ -273,7 +270,9 @@ def chat(b:Chat,authorization:Optional[str]=Header(None)):
    sess["needs_extra"]=False;return {"reply":f"Total is Rs {sess.get('total')} which is above Rs 2000. Please confirm again, say yes to place order.","trace":trace,"cart":view_cart(user)}
   trace.append("place_order");r=place_order(user,sess.pop("confirmation_id"));return {"reply":f"Order placed! Order ID {r.get('order_id')}, total Rs {r.get('total')}, ETA {r.get('eta_minutes')} min." if r.get("ok") else r.get("error"),"trace":trace,"cart":view_cart(user)}
  cart=view_cart(user)
- if "swap" in msg or "replace" in msg or "less spicy" in msg and cart["items"]:
+ if "group" in msg and ("create" in msg or "start" in msg or "link" in msg):
+  g=group_create(authorization);return {"reply":f"Group order created. Share link {g['share_link']} code {g['code']}. Friends can add items from that link.","trace":trace+["group_order"],"cart":cart}
+ if "swap" in msg or "replace" in msg or ("less spicy" in msg and cart["items"]):
   if not cart["items"]: return {"reply":"Your cart is empty. What dish should I add first, and what is your budget?","trace":trace,"cart":cart}
   cur=D[cart["items"][-1]["dish_id"]];qty=cart["items"][-1]["qty"]
   alts=[d for d in DISH if d["restaurant_id"]==cur["restaurant_id"] and d["id"]!=cur["id"] and dish_ok(user,d) and d["spice_level"]<cur["spice_level"]]
@@ -292,10 +291,6 @@ def chat(b:Chat,authorization:Optional[str]=Header(None)):
  if (msg in ("something nice","something","order","food","hi","hello") or any(x in msg for x in ["something tasty","something nice","i am hungry","i'm hungry","order food","anything tasty","surprise me"]) or len(msg.split())<=2) and not any(x in msg for x in ["biryani","dosa","jain","dessert","chinese","veg","non veg","nonveg","rain","under","spicy","khichdi"]):
   u=usual_dish(user);return {"reply":(f"Welcome back! Your usual is {u}. Want that again, or something new? Veg, Jain or non-veg, and what budget?" if u else "Sure. Veg, Jain or non-veg? Any cuisine or dish in mind, and what budget?"),"trace":trace+["preference_memory"],"cart":cart}
  diet=norm_diet(user["diet"]);explicit_nonveg=False
- if ("nonveg" in msg or "non-veg" in msg or "non veg" in msg or "non-vegetarian" in msg or "non vegetarian" in msg) and diet!="nonveg":
-  return {"reply":f"Your profile diet is {diet}, so I cannot add non-veg. Say veg biryani under 300, or update your profile diet to nonveg first.","trace":trace+["diet_guardrail"],"cart":cart}
- if "eggetarian" in msg and diet in ("veg","jain"):
-  return {"reply":f"Your profile diet is {diet}, so I cannot add egg dishes. Say veg biryani under 300, or update your profile diet first.","trace":trace+["diet_guardrail"],"cart":cart}
  if "jain" in msg: diet="jain"
  elif "eggetarian" in msg: diet="eggetarian"
  elif "nonveg" in msg or "non-veg" in msg or "non veg" in msg or "non-vegetarian" in msg or "non vegetarian" in msg: diet="nonveg";explicit_nonveg=True
