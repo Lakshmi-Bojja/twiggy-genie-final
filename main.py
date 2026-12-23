@@ -16,7 +16,9 @@ def init():
  CREATE TABLE IF NOT EXISTS carts(id INTEGER PRIMARY KEY,user_id INTEGER,restaurant_id TEXT);
  CREATE TABLE IF NOT EXISTS cart_items(id INTEGER PRIMARY KEY,cart_id INTEGER,dish_id TEXT,qty INTEGER);
  CREATE TABLE IF NOT EXISTS confirmations(id TEXT PRIMARY KEY,user_id INTEGER,cart_id INTEGER,total INTEGER,expires REAL,used INTEGER);
- CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY,user_id INTEGER,total INTEGER,status TEXT,created REAL,items TEXT);""");c.commit();c.close()
+ CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY,user_id INTEGER,total INTEGER,status TEXT,created REAL,items TEXT);
+ CREATE TABLE IF NOT EXISTS group_orders(code TEXT PRIMARY KEY,owner_id INTEGER,restaurant_id TEXT,created REAL);
+ CREATE TABLE IF NOT EXISTS group_items(id INTEGER PRIMARY KEY,code TEXT,user_id INTEGER,dish_id TEXT,qty INTEGER);""");c.commit();c.close()
 init()
 def norm(a):
  a=str(a).lower().strip().replace(" ","_").replace("-","_");return {"peanuts":"peanut","milk":"dairy","tree_nuts":"tree_nut","nuts":"tree_nut","nut":"tree_nut"}.get(a,a)
@@ -137,6 +139,8 @@ def cart_safe(user,cart):
  return None
 def preview_order(user):
  cart=view_cart(user)
+ if "group" in msg and ("create" in msg or "start" in msg or "link" in msg):
+  g=group_create(authorization);return {"reply":f"Group order created. Share link {g['share_link']} code {g['code']}. Friends can add items from that link.","trace":trace+["group_order"],"cart":cart}
  if not cart["items"]: return {"error":"Cart is empty"}
  err=cart_safe(user,cart)
  if err: return {"error":err}
@@ -156,13 +160,23 @@ def simulate(oid):
  for s in ["ACCEPTED","PREPARING","OUT_FOR_DELIVERY","DELIVERED"]:
   time.sleep(8);c=db();c.execute("UPDATE orders SET status=? WHERE id=?",(s,oid));c.commit();c.close()
 def track_order(user,order_id):
- c=db();o=c.execute("SELECT * FROM orders WHERE id=? AND user_id=?",(order_id,user["id"])).fetchone();c.close();return dict(o) if o else {"error":"Order not found"}
+ c=db();o=c.execute("SELECT * FROM orders WHERE id=? AND user_id=?",(order_id,user["id"])).fetchone();c.close()
+ if not o: return {"error":"Order not found"}
+ d=dict(o);d["order_id"]=d["id"];d["eta_minutes"]=0 if d["status"] in ("DELIVERED","CANCELLED") else 25;return d
 def cancel_order(user,order_id):
  c=db();o=c.execute("SELECT * FROM orders WHERE id=? AND user_id=?",(order_id,user["id"])).fetchone()
  if not o: c.close();return {"error":"Order not found"}
  if o["status"] in ("OUT_FOR_DELIVERY","DELIVERED","CANCELLED"): c.close();return {"error":"Too late to cancel"}
  c.execute("UPDATE orders SET status='CANCELLED' WHERE id=?",(order_id,));c.commit();c.close();return {"ok":True,"status":"CANCELLED"}
-OUT={"search_restaurants":{"type":"object","properties":{"restaurants":{"type":"array","items":{"type":"object"}},"error":{"type":"string"}},"additionalProperties":True},"get_menu":{"type":"object","properties":{"dishes":{"type":"array","items":{"type":"object"}},"error":{"type":"string"}},"additionalProperties":True},"get_cart":{"type":"object","properties":{"items":{"type":"array","items":{"type":"object"}},"total":{"type":"number"},"error":{"type":"string"}},"additionalProperties":True},"place_order":{"type":"object","properties":{"order_id":{"type":"string"},"status":{"type":"string"},"total":{"type":"number"},"error":{"type":"string"}},"additionalProperties":True},"track_order":{"type":"object","properties":{"order_id":{"type":"string"},"status":{"type":"string"},"eta_minutes":{"type":"number"},"error":{"type":"string"}},"additionalProperties":True}}
+OUT={
+"search_restaurants":{"type":"object","properties":{"restaurants":{"type":"array","items":{"type":"object"}},"error":{"type":"string"}},"additionalProperties":True},
+"get_menu":{"type":"object","properties":{"restaurant":{"type":"object"},"dishes":{"type":"array","items":{"type":"object"}},"error":{"type":"string"}},"additionalProperties":True},
+"add_to_cart":{"type":"object","properties":{"ok":{"type":"boolean"},"added":{"type":"object"},"qty":{"type":"integer"},"cart":{"type":"object"},"error":{"type":"string"}},"additionalProperties":True},
+"view_cart":{"type":"object","properties":{"cart_id":{"type":"integer"},"restaurant_id":{"type":["string","null"]},"items":{"type":"array","items":{"type":"object"}},"subtotal":{"type":"number"},"delivery_fee":{"type":"number"},"total":{"type":"number"},"error":{"type":"string"}},"additionalProperties":True},
+"preview_order":{"type":"object","properties":{"confirmation_id":{"type":"string"},"items":{"type":"array","items":{"type":"object"}},"total":{"type":"number"},"needs_extra_confirmation":{"type":"boolean"},"error":{"type":"string"}},"additionalProperties":True},
+"place_order":{"type":"object","properties":{"ok":{"type":"boolean"},"order_id":{"type":"integer"},"status":{"type":"string"},"total":{"type":"number"},"eta_minutes":{"type":["number","null"]},"error":{"type":"string"}},"additionalProperties":True},
+"track_order":{"type":"object","properties":{"id":{"type":"integer"},"order_id":{"type":"integer"},"status":{"type":"string"},"total":{"type":"number"},"eta_minutes":{"type":"number"},"error":{"type":"string"}},"additionalProperties":True},
+"cancel_order":{"type":"object","properties":{"ok":{"type":"boolean"},"status":{"type":"string"},"error":{"type":"string"}},"additionalProperties":True}}
 TOOLS={"search_restaurants":(search_restaurants,{"type":"object","properties":{"query":{"type":"string"},"cuisine":{"type":"string"},"city":{"type":"string"},"veg_only":{"type":"boolean"},"max_price":{"type":"integer"},"min_rating":{"type":"number"},"max_eta":{"type":"integer"}}}),
 "get_menu":(get_menu,{"type":"object","properties":{"restaurant_id":{"type":"string"},"veg_only":{"type":"boolean"},"max_price":{"type":"integer"}},"required":["restaurant_id"]}),
 "add_to_cart":(add_to_cart,{"type":"object","properties":{"dish_id":{"type":"string"},"qty":{"type":"integer"}},"required":["dish_id"]}),
@@ -183,8 +197,37 @@ async def mcp(req:Request,authorization:Optional[str]=Header(None)):
   if name not in TOOLS: return resp({"content":[{"type":"text","text":"Unknown tool"}],"isError":True})
   try: result=TOOLS[name][0](user,**args)
   except Exception as e: result={"error":str(e)}
-  return resp({"content":[{"type":"text","text":json.dumps(result)}],"structuredContent":result if isinstance(result,dict) else {"items":result},"isError":isinstance(result,dict) and "error" in result})
+  structured={"restaurants":result} if name=="search_restaurants" and isinstance(result,list) else result
+  return resp({"content":[{"type":"text","text":json.dumps(structured)}],"structuredContent":structured,"isError":isinstance(structured,dict) and "error" in structured})
  return resp({})
+class GroupAdd(BaseModel): dish_id:str;qty:int=1
+@app.post("/api/group/create")
+def group_create(authorization:Optional[str]=Header(None)):
+ user=auth(authorization);code=secrets.token_hex(4).upper();c=db();c.execute("INSERT INTO group_orders VALUES(?,?,NULL,?)",(code,user["id"],time.time()));c.commit();c.close()
+ return {"code":code,"share_link":f"/group/{code}","message":"Share this link, friends can add items"}
+@app.get("/api/group/{code}")
+def group_view(code:str,authorization:Optional[str]=Header(None)):
+ user=auth(authorization);c=db();g=c.execute("SELECT * FROM group_orders WHERE code=?",(code.upper(),)).fetchone()
+ if not g: c.close();raise HTTPException(404,"Group not found")
+ rows=c.execute("SELECT * FROM group_items WHERE code=?",(code.upper(),)).fetchall();c.close();items=[];total=0
+ for x in rows:
+  d=D[x["dish_id"]];total+=d["price"]*x["qty"];items.append({"dish_id":d["id"],"name":d["name"],"qty":x["qty"],"price":d["price"],"added_by":x["user_id"]})
+ return {"code":code.upper(),"share_link":f"/group/{code.upper()}","restaurant_id":g["restaurant_id"],"items":items,"total":total}
+@app.post("/api/group/{code}/add")
+def group_add(code:str,b:GroupAdd,authorization:Optional[str]=Header(None)):
+ user=auth(authorization);d=D.get(str(b.dish_id).upper())
+ if not d: return {"error":"Dish not found"}
+ if not R[d["restaurant_id"]]["is_open"]: return {"error":"Restaurant is closed"}
+ if not dish_ok(user,d): return {"error":"Blocked by diet/allergen guardrail"}
+ c=db();g=c.execute("SELECT * FROM group_orders WHERE code=?",(code.upper(),)).fetchone()
+ if not g: c.close();raise HTTPException(404,"Group not found")
+ if g["restaurant_id"] and g["restaurant_id"]!=d["restaurant_id"]: c.close();return {"error":"Group cart is from another restaurant"}
+ c.execute("UPDATE group_orders SET restaurant_id=? WHERE code=?",(d["restaurant_id"],code.upper()))
+ c.execute("INSERT INTO group_items(code,user_id,dish_id,qty) VALUES(?,?,?,?)",(code.upper(),user["id"],d["id"],max(1,min(b.qty,20))));c.commit();c.close()
+ return {"ok":True,"added":d["name"],"group":group_view(code,authorization)}
+@app.get("/group/{code}",response_class=HTMLResponse)
+def group_page(code:str): return f"<h2>Twiggy Group Order {code.upper()}</h2><p>Open Twiggy Genie, login, and add items to group code <b>{code.upper()}</b>.</p><a href='/'>Open Twiggy Genie</a>"
+
 sessions={}
 class Chat(BaseModel): message:str
 def usual_dish(user):
@@ -230,6 +273,16 @@ def chat(b:Chat,authorization:Optional[str]=Header(None)):
    sess["needs_extra"]=False;return {"reply":f"Total is Rs {sess.get('total')} which is above Rs 2000. Please confirm again, say yes to place order.","trace":trace,"cart":view_cart(user)}
   trace.append("place_order");r=place_order(user,sess.pop("confirmation_id"));return {"reply":f"Order placed! Order ID {r.get('order_id')}, total Rs {r.get('total')}, ETA {r.get('eta_minutes')} min." if r.get("ok") else r.get("error"),"trace":trace,"cart":view_cart(user)}
  cart=view_cart(user)
+ if "swap" in msg or "replace" in msg or "less spicy" in msg and cart["items"]:
+  if not cart["items"]: return {"reply":"Your cart is empty. What dish should I add first, and what is your budget?","trace":trace,"cart":cart}
+  cur=D[cart["items"][-1]["dish_id"]];qty=cart["items"][-1]["qty"]
+  alts=[d for d in DISH if d["restaurant_id"]==cur["restaurant_id"] and d["id"]!=cur["id"] and dish_ok(user,d) and d["spice_level"]<cur["spice_level"]]
+  if not alts: alts=[d for d in DISH if d["id"]!=cur["id"] and dish_ok(user,d) and d["spice_level"]<cur["spice_level"] and R[d["restaurant_id"]]["is_open"] and R[d["restaurant_id"]]["city"].lower()==user["city"].lower()]
+  if not alts: return {"reply":f"No less spicy safe swap found for {cur['name']}.","trace":trace,"cart":cart}
+  alts.sort(key=lambda d:(d["spice_level"],-d["rating"]));new=alts[0]
+  c,cartrow=get_cart_row(user,True);c.execute("DELETE FROM cart_items WHERE cart_id=?",(cartrow["id"],));c.execute("UPDATE carts SET restaurant_id=NULL WHERE id=?",(cartrow["id"],));c.commit();c.close()
+  trace+=["get_menu","add_to_cart","preview_order"];add_to_cart(user,new["id"],qty);p=preview_order(user);sess["confirmation_id"]=p.get("confirmation_id");sess["needs_extra"]=p["total"]>2000;sess["total"]=p["total"]
+  return {"reply":f"Swapped {cur['name']} (spice {cur['spice_level']}) for {new['name']} (spice {new['spice_level']}) x{qty}. Total Rs {p['total']}. Say yes to place order.","trace":trace,"cart":view_cart(user)}
  if "make it two" in msg or "make it 2" in msg:
   if not cart["items"]: return {"reply":"Your cart is empty. What dish should I add first, and what is your budget?","trace":trace,"cart":cart}
   trace+=["add_to_cart","preview_order"];add_to_cart(user,cart["items"][-1]["dish_id"],1);p=preview_order(user);sess["confirmation_id"]=p.get("confirmation_id");sess["needs_extra"]=p["total"]>2000;sess["total"]=p["total"]
