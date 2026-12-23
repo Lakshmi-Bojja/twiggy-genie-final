@@ -1,7 +1,7 @@
 import os,json,sqlite3,hashlib,hmac,secrets,time,re,math,threading
 from pathlib import Path
 from fastapi import FastAPI,Request,HTTPException,Header
-from fastapi.responses import HTMLResponse,JSONResponse
+from fastapi.responses import HTMLResponse,JSONResponse,StreamingResponse
 from pydantic import BaseModel
 from typing import List,Optional
 BASE=Path(__file__).parent; SECRET=os.getenv("SECRET_KEY","dev-secret"); DB=str(BASE/"twiggy.db")
@@ -188,9 +188,52 @@ async def mcp(req:Request,authorization:Optional[str]=Header(None)):
  return resp({})
 sessions={}
 class Chat(BaseModel): message:str
+
+
+def usual_dish(user):
+ try:
+  c=db();rows=c.execute("SELECT items FROM orders WHERE user_id=? AND status!='CANCELLED' ORDER BY id DESC LIMIT 20",(user["id"],)).fetchall();c.close()
+  from collections import Counter
+  names=[]
+  for r in rows:
+   for it in json.loads(r[0] or "[]"):
+    if isinstance(it,dict) and it.get("name"):names.append(it["name"])
+  return Counter(names).most_common(1)[0][0] if names else None
+ except Exception:
+  return None
+@app.get("/api/me/preferences")
+def preferences(authorization:Optional[str]=Header(None)):
+ user=auth(authorization);c=db();rows=c.execute("SELECT total,items FROM orders WHERE user_id=? AND status!='CANCELLED'",(user["id"],)).fetchall();c.close()
+ return {"usual_dish":usual_dish(user),"past_orders":len(rows),"avg_spend":round(sum(r[0] for r in rows)/len(rows)) if rows else 0,"diet":user.get("diet"),"budget":user.get("budget")}
+
+
+@app.get("/api/orders/{order_id}/stream")
+def order_stream(order_id:int,authorization:Optional[str]=Header(None)):
+ user=auth(authorization)
+ def gen():
+  last=None
+  for _ in range(90):
+   o=track_order(user,order_id);st=o.get("status") or o.get("error")
+   if st!=last:
+    last=st;yield "data: "+json.dumps({"type":"order_status","order_id":order_id,"status":st})+"\n\n"
+   if st in ("DELIVERED","CANCELLED","Order not found"):break
+   time.sleep(2)
+ return StreamingResponse(gen(),media_type="text/event-stream")
+
+@app.post("/api/chat/stream")
+def chat_stream(b:Chat,authorization:Optional[str]=Header(None)):
+ result=chat(b,authorization)
+ def gen():
+  yield "data: "+json.dumps({"type":"trace","trace":result.get("trace",[])})+"\n\n"
+  for w in result.get("reply","").split(" "):
+   yield "data: "+json.dumps({"type":"token","text":w+" "})+"\n\n";time.sleep(0.03)
+  yield "data: "+json.dumps({"type":"done","cart":result.get("cart")})+"\n\n"
+ return StreamingResponse(gen(),media_type="text/event-stream")
+
 @app.post("/api/chat")
 def chat(b:Chat,authorization:Optional[str]=Header(None)):
- user=auth(authorization);msg=b.message.lower().strip();trace=[];sess=sessions.setdefault(user["id"],{})
+ user=auth(authorization);msg=b.message.lower().strip()
+ for a,b2 in [("chahiye","want"),("bhook lagi","hungry"),("bhook","hungry"),("khana","food"),("sasta","cheap"),("jaldi","fast"),("garam","hot"),("thanda","cold"),("barish","rain"),("kuch accha","something nice"),("dost","friends")]:msg=msg.replace(a,b2);trace=[];sess=sessions.setdefault(user["id"],{})
  if msg in ("yes","confirm","place order","ok","ok order"):
   if not sess.get("confirmation_id"): return {"reply":"First tell me what to order, I will show preview before placing.","trace":trace,"cart":view_cart(user)}
   if sess.get("needs_extra"):
@@ -202,7 +245,7 @@ def chat(b:Chat,authorization:Optional[str]=Header(None)):
   trace+=["add_to_cart","preview_order"];add_to_cart(user,cart["items"][-1]["dish_id"],1);p=preview_order(user);sess["confirmation_id"]=p.get("confirmation_id");sess["needs_extra"]=p["total"]>2000;sess["total"]=p["total"]
   return {"reply":f"Updated to two. Total Rs {p['total']}. Say yes to place order.","trace":trace,"cart":view_cart(user)}
  if msg in ("something nice","something","order","food","hi","hello") or any(x in msg for x in ["something tasty","something nice","i am hungry","i'm hungry","order food","anything tasty","surprise me","kuch accha","kuch khana"]) or len(msg.split())<=2 and not any(x in msg for x in ["biryani","dosa","jain","dessert","chinese"]):
-  return {"reply":"Sure. Veg, Jain or non-veg? Any cuisine or dish in mind, and what budget?","trace":trace,"cart":cart}
+  u=usual_dish(user);return {"reply":(f"Welcome back! Your usual is {u}. Want that again, or something new? Veg, Jain or non-veg, and what budget?" if u else "Sure. Veg, Jain or non-veg? Any cuisine or dish in mind, and what budget?"),"trace":trace+["preference_memory"],"cart":cart}
  diet=norm_diet(user["diet"]);explicit_nonveg=False
  if "jain" in msg: diet="jain"
  elif "eggetarian" in msg: diet="eggetarian"

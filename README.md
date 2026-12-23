@@ -58,3 +58,9 @@ Built with AI assistance; all code reviewed and understood by author. Agent uses
 
 ## Test login
 Use signup on API or eval token above. Genie auto-creates demo veg/peanut-allergy user.
+
+## Optional features completed
+- G1 Streaming replies (SSE `/api/chat/stream`) with visible tool trace
+- G2 Preference memory from past orders (`/api/me/preferences`, "your usual...")
+- G3 Live order tracking push into chat (SSE `/api/orders/{id}/stream`)
+- Bonus: voice input, Hinglish words, group orders, time/weather suggestions

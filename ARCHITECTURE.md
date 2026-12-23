@@ -13,3 +13,10 @@ Single FastAPI app + SQLite for 5-day solo build and one deployment link. Postgr
 LLM can hallucinate or be injected. Code creates expiring id in preview_order and place_order verifies user, expiry, used flag, and cart total. Prompt alone cannot enforce this.
 ## Ask vs act
 Agent asks when request is ambiguous (only "order something") or total >2000. Acts when diet/budget/allergen constraints allow a safe dish, then still previews and waits for yes.
+
+
+## Optional features completed
+- G1 Streaming replies (SSE `/api/chat/stream`) with visible tool trace
+- G2 Preference memory from past orders (`/api/me/preferences`, "your usual...")
+- G3 Live order tracking push into chat (SSE `/api/orders/{id}/stream`)
+- Bonus: voice input, Hinglish words, group orders, time/weather suggestions
