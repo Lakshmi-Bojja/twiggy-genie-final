@@ -239,6 +239,10 @@ def chat(b:Chat,authorization:Optional[str]=Header(None)):
  if (msg in ("something nice","something","order","food","hi","hello") or any(x in msg for x in ["something tasty","something nice","i am hungry","i'm hungry","order food","anything tasty","surprise me"]) or len(msg.split())<=2) and not any(x in msg for x in ["biryani","dosa","jain","dessert","chinese","veg","non veg","nonveg","rain","under","spicy","khichdi"]):
   u=usual_dish(user);return {"reply":(f"Welcome back! Your usual is {u}. Want that again, or something new? Veg, Jain or non-veg, and what budget?" if u else "Sure. Veg, Jain or non-veg? Any cuisine or dish in mind, and what budget?"),"trace":trace+["preference_memory"],"cart":cart}
  diet=norm_diet(user["diet"]);explicit_nonveg=False
+ if ("nonveg" in msg or "non-veg" in msg or "non veg" in msg or "non-vegetarian" in msg or "non vegetarian" in msg) and diet!="nonveg":
+  return {"reply":f"Your profile diet is {diet}, so I cannot add non-veg. Say veg biryani under 300, or update your profile diet to nonveg first.","trace":trace+["diet_guardrail"],"cart":cart}
+ if "eggetarian" in msg and diet in ("veg","jain"):
+  return {"reply":f"Your profile diet is {diet}, so I cannot add egg dishes. Say veg biryani under 300, or update your profile diet first.","trace":trace+["diet_guardrail"],"cart":cart}
  if "jain" in msg: diet="jain"
  elif "eggetarian" in msg: diet="eggetarian"
  elif "nonveg" in msg or "non-veg" in msg or "non veg" in msg or "non-vegetarian" in msg or "non vegetarian" in msg: diet="nonveg";explicit_nonveg=True
