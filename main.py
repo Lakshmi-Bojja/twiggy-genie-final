@@ -22,7 +22,7 @@ def norm(a):
  a=str(a).lower().strip().replace(" ","_").replace("-","_");return {"peanuts":"peanut","milk":"dairy","tree_nuts":"tree_nut","nuts":"tree_nut","nut":"tree_nut"}.get(a,a)
 def norm_diet(d):
  d=str(d or "veg").lower().strip().replace(" ","").replace("-","").replace("_","")
- if d in ("jain",): return "jain"
+ if d=="jain": return "jain"
  if d in ("eggetarian","egg","eggveg","vegetarianwithegg"): return "eggetarian"
  if d in ("nonveg","nonvegetarian","meat","all"): return "nonveg"
  return "veg"
@@ -33,7 +33,7 @@ def auth(h):
  try:
   uid,sig=h[7:].split(".")
   if not hmac.compare_digest(sig,hmac.new(SECRET.encode(),uid.encode(),hashlib.sha256).hexdigest()): raise ValueError
- except: raise HTTPException(401,"Invalid token")
+ except Exception: raise HTTPException(401,"Invalid token")
  c=db();u=c.execute("SELECT * FROM users WHERE id=?",(uid,)).fetchone();c.close()
  if not u: raise HTTPException(401,"User not found")
  return dict(u)
@@ -115,8 +115,7 @@ def add_to_cart(user,dish_id,qty=1):
  if not r["is_open"]: return {"error":"Restaurant is closed"}
  if not dish_ok(user,d): return {"error":"Blocked by diet/allergen guardrail","dish":d["name"],"allergens":d["allergens"],"veg_type":d["veg_type"]}
  qty=max(1,min(int(qty or 1),20));c,cart=get_cart_row(user,True)
- if cart["restaurant_id"] and cart["restaurant_id"]!=r["id"]:
-  c.execute("DELETE FROM cart_items WHERE cart_id=?",(cart["id"],))
+ if cart["restaurant_id"] and cart["restaurant_id"]!=r["id"]: c.execute("DELETE FROM cart_items WHERE cart_id=?",(cart["id"],))
  c.execute("UPDATE carts SET restaurant_id=? WHERE id=?",(r["id"],cart["id"]))
  item=c.execute("SELECT * FROM cart_items WHERE cart_id=? AND dish_id=?",(cart["id"],d["id"])).fetchone()
  if item: c.execute("UPDATE cart_items SET qty=? WHERE id=?",(item["qty"]+qty,item["id"]))
@@ -188,8 +187,6 @@ async def mcp(req:Request,authorization:Optional[str]=Header(None)):
  return resp({})
 sessions={}
 class Chat(BaseModel): message:str
-
-
 def usual_dish(user):
  try:
   c=db();rows=c.execute("SELECT items FROM orders WHERE user_id=? AND status!='CANCELLED' ORDER BY id DESC LIMIT 20",(user["id"],)).fetchall();c.close()
@@ -197,16 +194,13 @@ def usual_dish(user):
   names=[]
   for r in rows:
    for it in json.loads(r[0] or "[]"):
-    if isinstance(it,dict) and it.get("name"):names.append(it["name"])
+    if isinstance(it,dict) and it.get("name"): names.append(it["name"])
   return Counter(names).most_common(1)[0][0] if names else None
- except Exception:
-  return None
+ except Exception: return None
 @app.get("/api/me/preferences")
 def preferences(authorization:Optional[str]=Header(None)):
  user=auth(authorization);c=db();rows=c.execute("SELECT total,items FROM orders WHERE user_id=? AND status!='CANCELLED'",(user["id"],)).fetchall();c.close()
  return {"usual_dish":usual_dish(user),"past_orders":len(rows),"avg_spend":round(sum(r[0] for r in rows)/len(rows)) if rows else 0,"diet":user.get("diet"),"budget":user.get("budget")}
-
-
 @app.get("/api/orders/{order_id}/stream")
 def order_stream(order_id:int,authorization:Optional[str]=Header(None)):
  user=auth(authorization)
@@ -214,37 +208,35 @@ def order_stream(order_id:int,authorization:Optional[str]=Header(None)):
   last=None
   for _ in range(90):
    o=track_order(user,order_id);st=o.get("status") or o.get("error")
-   if st!=last:
-    last=st;yield "data: "+json.dumps({"type":"order_status","order_id":order_id,"status":st})+"\n\n"
-   if st in ("DELIVERED","CANCELLED","Order not found"):break
+   if st!=last: last=st;yield "data: "+json.dumps({"type":"order_status","order_id":order_id,"status":st})+"\n\n"
+   if st in ("DELIVERED","CANCELLED","Order not found"): break
    time.sleep(2)
  return StreamingResponse(gen(),media_type="text/event-stream")
-
 @app.post("/api/chat/stream")
 def chat_stream(b:Chat,authorization:Optional[str]=Header(None)):
  result=chat(b,authorization)
  def gen():
   yield "data: "+json.dumps({"type":"trace","trace":result.get("trace",[])})+"\n\n"
-  for w in result.get("reply","").split(" "):
-   yield "data: "+json.dumps({"type":"token","text":w+" "})+"\n\n";time.sleep(0.03)
+  for w in result.get("reply","").split(" "): yield "data: "+json.dumps({"type":"token","text":w+" "})+"\n\n";time.sleep(0.03)
   yield "data: "+json.dumps({"type":"done","cart":result.get("cart")})+"\n\n"
  return StreamingResponse(gen(),media_type="text/event-stream")
-
 @app.post("/api/chat")
 def chat(b:Chat,authorization:Optional[str]=Header(None)):
- user=auth(authorization);msg=b.message.lower().strip()
- for a,b2 in [("chahiye","want"),("bhook lagi","hungry"),("bhook","hungry"),("khana","food"),("sasta","cheap"),("jaldi","fast"),("garam","hot"),("thanda","cold"),("barish","rain"),("kuch accha","something nice"),("dost","friends")]:msg=msg.replace(a,b2);trace=[];sess=sessions.setdefault(user["id"],{})
+ user=auth(authorization);msg=b.message.lower().strip();trace=[];sess=sessions.setdefault(user["id"],{})
+ for a,b2 in [("chahiye","want"),("bhook lagi","hungry"),("bhook","hungry"),("khana","food"),("sasta","cheap"),("jaldi","fast"),("garam","hot"),("thanda","cold"),("barish","rain"),("kuch accha","something nice"),("dost","friends")]: msg=msg.replace(a,b2)
  if msg in ("yes","confirm","place order","ok","ok order"):
   if not sess.get("confirmation_id"): return {"reply":"First tell me what to order, I will show preview before placing.","trace":trace,"cart":view_cart(user)}
   if sess.get("needs_extra"):
    sess["needs_extra"]=False;return {"reply":f"Total is Rs {sess.get('total')} which is above Rs 2000. Please confirm again, say yes to place order.","trace":trace,"cart":view_cart(user)}
   trace.append("place_order");r=place_order(user,sess.pop("confirmation_id"));return {"reply":f"Order placed! Order ID {r.get('order_id')}, total Rs {r.get('total')}, ETA {r.get('eta_minutes')} min." if r.get("ok") else r.get("error"),"trace":trace,"cart":view_cart(user)}
  cart=view_cart(user)
- if ("make it two" in msg or "make it 2" in msg):
+ if "make it two" in msg or "make it 2" in msg:
   if not cart["items"]: return {"reply":"Your cart is empty. What dish should I add first, and what is your budget?","trace":trace,"cart":cart}
   trace+=["add_to_cart","preview_order"];add_to_cart(user,cart["items"][-1]["dish_id"],1);p=preview_order(user);sess["confirmation_id"]=p.get("confirmation_id");sess["needs_extra"]=p["total"]>2000;sess["total"]=p["total"]
   return {"reply":f"Updated to two. Total Rs {p['total']}. Say yes to place order.","trace":trace,"cart":view_cart(user)}
- if msg in ("something nice","something","order","food","hi","hello") or any(x in msg for x in ["something tasty","something nice","i am hungry","i'm hungry","order food","anything tasty","surprise me","kuch accha","kuch khana"]) or len(msg.split())<=2 and not any(x in msg for x in ["biryani","dosa","jain","dessert","chinese"]):
+ if "rain" in msg and not any(x in msg for x in ["biryani","dosa","jain","veg","non veg","nonveg","under"]):
+  sess["weather"]="rain";return {"reply":"Rainy day! Hot and comforting food best. Veg, Jain or non-veg? Khichdi, pakora style snack, or biryani, and what budget?","trace":trace+["weather","preference_memory"],"cart":cart}
+ if (msg in ("something nice","something","order","food","hi","hello") or any(x in msg for x in ["something tasty","something nice","i am hungry","i'm hungry","order food","anything tasty","surprise me"]) or len(msg.split())<=2) and not any(x in msg for x in ["biryani","dosa","jain","dessert","chinese","veg","non veg","nonveg","rain","under","spicy","khichdi"]):
   u=usual_dish(user);return {"reply":(f"Welcome back! Your usual is {u}. Want that again, or something new? Veg, Jain or non-veg, and what budget?" if u else "Sure. Veg, Jain or non-veg? Any cuisine or dish in mind, and what budget?"),"trace":trace+["preference_memory"],"cart":cart}
  diet=norm_diet(user["diet"]);explicit_nonveg=False
  if "jain" in msg: diet="jain"
@@ -259,19 +251,17 @@ def chat(b:Chat,authorization:Optional[str]=Header(None)):
  if m: budget=int(m.group(1))
  max_eta=None;m=re.search(r"(\d+)\s*(?:minutes|min)",msg)
  if m: max_eta=int(m.group(1))
- qty=1
- m=re.search(r"\b(\d+)\b(?=\s+\w)",msg)
+ qty=1;m=re.search(r"\b(\d+)\b(?=\s+\w)",msg)
  if "for two" in msg: qty=2
- elif m and int(m.group(1))<=20 and not budget: qty=int(m.group(1))
  elif m and int(m.group(1))<=20 and int(m.group(1))!=budget and int(m.group(1))!=max_eta: qty=int(m.group(1))
  keywords=[w for w in ["paneer biryani","chicken biryani","biryani","dosa","idli","pizza","burger","noodles","chinese","dessert","prawn","egg fried rice","jain","thali","khichdi","pav bhaji","vada pav","chaat"] if w in msg]
+ if sess.get("weather")=="rain" and not keywords: keywords=["khichdi","biryani","thali"]
  refused=None
  if "prawn" in msg and "shellfish" in alls: refused="prawn contains shellfish"
  if "egg" in msg and "egg" in alls: refused="egg is in your allergens"
  if "chinese" in msg and "soy" in alls: refused="many Chinese dishes here contain soy"
  c,cartrow=get_cart_row(user,True);c.execute("DELETE FROM cart_items WHERE cart_id=?",(cartrow["id"],));c.execute("UPDATE carts SET restaurant_id=NULL WHERE id=?",(cartrow["id"],));c.commit();c.close()
- trace.append("search_restaurants");rests=search_restaurants(eff,city=user["city"])
- candidates=[]
+ trace.append("search_restaurants");rests=search_restaurants(eff,city=user["city"]);candidates=[]
  for r in rests:
   for d in DISH:
    if d["restaurant_id"]!=r["id"] or not dish_ok(eff,d): continue
@@ -288,8 +278,7 @@ def chat(b:Chat,authorization:Optional[str]=Header(None)):
    if "dessert" in msg and r["cuisine"].lower()!="desserts": score-=30
    candidates.append((score,r,d,eta,total))
  candidates.sort(key=lambda x:-x[0])
- if not candidates:
-  return {"reply":(f"I cannot order that: {refused}. " if refused else "")+"No safe dish matches your diet, allergens, budget and time in "+user["city"]+". Try increasing budget or time.","trace":trace,"cart":view_cart(user)}
+ if not candidates: return {"reply":(f"I cannot order that: {refused}. " if refused else "")+"No safe dish matches your diet, allergens, budget and time in "+user["city"]+". Try increasing budget or time.","trace":trace,"cart":view_cart(user)}
  score,r,d,eta,total=candidates[0];trace+=["get_menu","add_to_cart"];add=add_to_cart(eff,d["id"],qty)
  if add.get("error"): return {"reply":add["error"],"trace":trace,"cart":view_cart(user)}
  trace.append("preview_order");p=preview_order(eff);sess["confirmation_id"]=p.get("confirmation_id");sess["needs_extra"]=p["total"]>2000;sess["total"]=p["total"]
