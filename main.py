@@ -309,7 +309,7 @@ def chat(b:Chat,authorization:Optional[str]=Header(None)):
  diet=norm_diet(user["diet"]);explicit_nonveg=False
  if "jain" in msg: diet="jain"
  elif "eggetarian" in msg: diet="eggetarian"
- elif "nonveg" in msg or "non-veg" in msg or "non veg" in msg or "non-vegetarian" in msg or "non vegetarian" in msg: diet="nonveg";explicit_nonveg=True
+ elif "nonveg" in msg or "non-veg" in msg or "non veg" in msg or "non-vegetarian" in msg or "non vegetarian" in msg or any(x in msg for x in ["chicken","mutton","fish","prawn","crab","meat"]): diet="nonveg";explicit_nonveg=True
  elif "vegetarian" in msg or re.search(r"\bveg\b",msg): diet="veg"
  alls=set(allergens(user))
  for a in ["peanut","dairy","gluten","soy","egg","shellfish","tree_nut"]:
