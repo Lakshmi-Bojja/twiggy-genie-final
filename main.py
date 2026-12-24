@@ -315,6 +315,8 @@ def chat(b:Chat,authorization:Optional[str]=Header(None)):
  for a in ["peanut","dairy","gluten","soy","egg","shellfish","tree_nut"]:
   if a.replace("_"," ") in msg or a in msg: alls.add(a)
  eff={**user,"diet":diet,"allergens":json.dumps(list(alls))}
+ if explicit_nonveg and norm_diet(user["diet"])!="nonveg":
+  c=db();c.execute("UPDATE users SET diet='nonveg' WHERE id=?",(user["id"],));c.commit();c.close();user={**user,"diet":"nonveg"}
  budget=None;m=re.search(r"(?:under|below|max|upto|up to)\s*(?:rs\.?|₹)?\s*(\d+)",msg)
  if m: budget=int(m.group(1))
  max_eta=None;m=re.search(r"(\d+)\s*(?:minutes|min)",msg)
