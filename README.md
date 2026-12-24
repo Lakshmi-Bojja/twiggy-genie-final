@@ -34,14 +34,16 @@ Tools: search_restaurants, get_menu, add_to_cart, view_cart, preview_order, plac
 
 Test with MCP Inspector pointing to deployed `/mcp` URL above. Opening `/mcp` in browser shows Method Not Allowed because MCP uses POST, not GET.
 
+Verified with a real MCP client test against the deployed server: initialize OK, tools/list returned all 8 tools, tools/call search_restaurants OK.
+
 ## Features status
 - M1 Auth/profile: done (signup/login, diet, allergens, city, budget, per-user cart/orders)
 - M2 Commerce API: done (filters, ETA, lifecycle simulator, closed restaurant block, real dataset v1: 120 restaurants R001-R120 / 3000 dishes D0001-D3000 in data/)
 - M3 MCP server: done (Streamable HTTP JSON-RPC, typed schemas, per-user auth, confirmation id)
-- M4 Genie agent: done (multi-turn make it two, clarifying question, preview + yes)
+- M4 Genie agent: done (multi-turn make it two, swap less spicy, clarifying question, preview + yes, track/cancel/reorder chat commands)
 - M5 Guardrails in code: done (allergen, diet/Jain, closed, >2000 flag, injection ignored)
 - M6 Evals: `python evals/run_evals.py` (40 intents from data/intents.json)
-- Bonus: Voice input button, Hinglish keywords
+- Bonus: Voice input and voice reply, Hinglish keywords, group orders, weather suggestions
 
 ## Evals results
 ```
@@ -63,4 +65,4 @@ Use signup on API or eval token above. Genie auto-creates demo veg/peanut-allerg
 - G1 Streaming replies (SSE `/api/chat/stream`) with visible tool trace
 - G2 Preference memory from past orders (`/api/me/preferences`, "your usual...")
 - G3 Live order tracking push into chat (SSE `/api/orders/{id}/stream`)
-- Bonus: voice input, voice reply with Sound On/Off, Hinglish words, group orders, time/weather suggestions
+- Bonus: voice input, voice reply with Sound On/Off, Hinglish words, group orders, time/weather suggestions, track/cancel/reorder chat commands
